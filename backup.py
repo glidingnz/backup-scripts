@@ -317,6 +317,73 @@ def evaluate_retention(
 
 
 # ---------------------------------------------------------------------------
+# Restic (alternative to tar + B2 upload + retention above)
+# ---------------------------------------------------------------------------
+
+def restic_forget_args(policy: RetentionPolicy) -> list[str]:
+    """Same retention windows, expressed as restic flags (calendar-based, like Spatie)."""
+    return [
+        'forget', '--prune', '--keep-last', '1',
+        '--keep-within', f'{policy.keep_all_days}d',
+        '--keep-within-daily', f'{policy.daily_days}d',
+        '--keep-within-weekly', f'{policy.weekly_weeks * 7}d',
+        '--keep-within-monthly', f'{policy.monthly_months}m',
+        '--keep-within-yearly', f'{policy.yearly_years}y',
+    ]
+
+
+def restic_env(env: dict[str, str]) -> dict[str, str]:
+    """Process env for restic: RESTIC_* from .env, plus the restic bucket's own B2 key
+    (RESTIC_B2_KEY_ID / RESTIC_B2_KEY) under the names both restic backends expect
+    (b2: and s3: via B2's S3-compatible endpoint)."""
+    out = dict(os.environ)
+    out.update({k: v for k, v in env.items() if k.startswith('RESTIC_')})
+    out['B2_ACCOUNT_ID'] = out['AWS_ACCESS_KEY_ID'] = env['RESTIC_B2_KEY_ID']
+    out['B2_ACCOUNT_KEY'] = out['AWS_SECRET_ACCESS_KEY'] = env['RESTIC_B2_KEY']
+    return out
+
+
+def run_restic(env: dict[str, str], script_dir: Path, dry_run: bool = False, prune_only: bool = False) -> None:
+    renv = restic_env(env)
+    policy = parse_policy(env)
+    source = Path(env['BACKUP_SOURCE'])
+    forget = ['restic', *restic_forget_args(policy)]
+
+    if dry_run:
+        if not prune_only:
+            print(f'[dry-run] Would dump DB ({env["MYSQL_DB"]}) into restic as db.sql')
+            print(f'[dry-run] Would back up {source} to {renv.get("RESTIC_REPOSITORY")}, excluding .git')
+        subprocess.run([*forget, '--dry-run'], env=renv, check=True)
+        return
+
+    if not prune_only:
+        print(f'Dumping DB ({env["MYSQL_DB"]}) into restic')
+        dump = subprocess.Popen(
+            ['mysqldump', f'--defaults-extra-file={script_dir / "my.cnf"}', '--single-transaction', env['MYSQL_DB']],
+            stdout=subprocess.PIPE,
+        )
+        # Uncompressed on purpose: restic compresses, and plain SQL dedupes far better than gzip.
+        store = subprocess.Popen(
+            ['restic', 'backup', '--stdin', '--stdin-filename', 'db.sql', '--tag', 'db'],
+            stdin=dump.stdout, env=renv,
+        )
+        dump.stdout.close()
+        store.wait()
+        dump.wait()
+        # restic saves whatever it was given, even a truncated dump, so fail loudly.
+        if dump.returncode != 0:
+            raise subprocess.CalledProcessError(dump.returncode, 'mysqldump')
+        if store.returncode != 0:
+            raise subprocess.CalledProcessError(store.returncode, 'restic backup --stdin')
+
+        print(f'Backing up {source}')
+        subprocess.run(['restic', 'backup', '--tag', 'files', '--exclude', '.git', str(source)], env=renv, check=True)
+
+    print('Applying retention policy')
+    subprocess.run(forget, env=renv, check=True)
+
+
+# ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
 
@@ -414,6 +481,8 @@ def main() -> None:
                         help='Preview backup and pruning actions without creating, uploading, or deleting files')
     parser.add_argument('--prune-only', action='store_true',
                         help='Skip backup creation, only run retention pruning')
+    parser.add_argument('--restic', action='store_true',
+                        help='Back up to the restic repository in RESTIC_REPOSITORY instead of tar + B2 upload')
     args = parser.parse_args()
 
     script_dir = Path(__file__).parent.resolve()
@@ -425,6 +494,13 @@ def main() -> None:
         ensure_readable(my_cnf_path)
 
     env = load_env(env_path)
+
+    if args.restic:
+        print(f'Starting restic backup at {datetime.now(tz=timezone.utc).isoformat()}')
+        run_restic(env=env, script_dir=script_dir, dry_run=args.dry_run, prune_only=args.prune_only)
+        print(f'Done at {datetime.now(tz=timezone.utc).isoformat()}')
+        return
+
     try:
         b2 = B2SdkAdapter(
             key_id=env['B2_APPLICATION_KEY_ID'],

@@ -425,3 +425,27 @@ def test_prune_skips_locked_files_and_continues(tmp_path: Path, monkeypatch, cap
     output = capsys.readouterr().out
     assert "skipped (Object Lock retention still active)" in output
     assert "file(s) skipped due to Object Lock" in output
+
+
+def test_restic_forget_args_mirror_retention_policy() -> None:
+    args = backup.restic_forget_args(RetentionPolicy(7, 16, 8, 4, 2))
+    assert args == [
+        'forget', '--prune', '--keep-last', '1',
+        '--keep-within', '7d',
+        '--keep-within-daily', '16d',
+        '--keep-within-weekly', '56d',
+        '--keep-within-monthly', '4m',
+        '--keep-within-yearly', '2y',
+    ]
+
+
+
+def test_restic_env_uses_restic_specific_b2_key() -> None:
+    out = backup.restic_env({
+        'B2_APPLICATION_KEY_ID': 'old-bucket-id', 'B2_APPLICATION_KEY': 'old-bucket-key',
+        'RESTIC_B2_KEY_ID': 'restic-id', 'RESTIC_B2_KEY': 'restic-key',
+        'RESTIC_REPOSITORY': 's3:example/bucket',
+    })
+    assert out['AWS_ACCESS_KEY_ID'] == out['B2_ACCOUNT_ID'] == 'restic-id'
+    assert out['AWS_SECRET_ACCESS_KEY'] == out['B2_ACCOUNT_KEY'] == 'restic-key'
+    assert out['RESTIC_REPOSITORY'] == 's3:example/bucket'

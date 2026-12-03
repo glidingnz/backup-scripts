@@ -128,3 +128,34 @@ If you create the API keys for a specific bucket with read/write, it will not be
 ## Migration note
 
 If this bucket previously used a 90-day Backblaze lifecycle rule, remove that rule in the Backblaze console before deploying the Python script. Running both retention systems together will cause unexpected deletions.
+
+## Restic mode (`--restic`)
+
+`backup.py --restic` backs up the same DB and files to a [restic](https://restic.net) repository instead of uploading a full `tar.gz` every day. Restic stores each file once and only uploads what changed, so a daily run sends megabytes, not the whole site. It uses the same `.env` and `RETENTION_*` settings (mapped to `restic forget --keep-within-*`), so it can run alongside the default mode while you compare.
+
+### Setup
+
+1. Install restic: `sudo apt install restic && sudo restic self-update`
+2. Create a **separate B2 bucket without Object Lock**. Restic's prune rewrites and deletes its own pack files, which a lock would block.
+3. Create an application key restricted to that bucket with `listFiles`, `readFiles`, `writeFiles` and `deleteFiles` (restic needs to read its own index). Put it in `.env` as `RESTIC_B2_KEY_ID` and `RESTIC_B2_KEY`. The existing `B2_APPLICATION_KEY*` stay as they are for the default mode.
+4. Add `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` to `.env` (see `.env.example`). Restic recommends B2's S3-compatible endpoint (`s3:s3.<region>.backblazeb2.com/<bucket>`); the script passes the restic key to restic for either backend. **Keep the password somewhere else as well: without it the backups can't be read.**
+5. Initialise the repository once:
+   ```bash
+   export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=<RESTIC_B2_KEY_ID> AWS_SECRET_ACCESS_KEY=<RESTIC_B2_KEY>
+   restic init
+   ```
+6. Check it: `./.venv/bin/python backup.py --restic --dry-run`
+7. Add a cron job for `/path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job.
+
+The DB is stored uncompressed as `db.sql` (tag `db`), because restic compresses it and plain SQL dedupes well. Files are tagged `files`.
+
+### Restore
+
+```bash
+export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+restic snapshots                                         # pick one, or use "latest"
+restic restore latest --tag files --target /             # restores to the original path
+restic dump latest --tag db db.sql | wp db import - --path=/home/forge/gliding.co.nz/public
+```
+
+Use `--target /some/other/dir` to restore next to the live site instead of over it.
