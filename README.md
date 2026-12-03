@@ -34,7 +34,7 @@ This transparency ensures you know exactly why each backup is being retained or 
 5. Setup `my.cnf` from `my.cnf.example`
 6. Setup `.env` from `.env.example`
 7. Add the `RETENTION_*` settings if you want to override the default Spatie-style retention windows
-8. Setup a daily cronjob at low CPU and IO priority, so the site stays responsive while it runs:
+8. Setup a daily cronjob at low CPU and IO priority (on GNZ's WordPress box, Ansible schedules it instead: `wordpress_backups` in [58gliding.net.nz's `infra/ansible`](https://github.com/glidingnz/58gliding.net.nz/tree/master/infra/ansible)), so the site stays responsive while it runs:
    `nice -n 19 ionice -c3 /path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py`
 
 `--dry-run` is a true simulation: it prints the backup and retention actions it would take, but does not create archives, upload files, or delete remote backups.
@@ -73,13 +73,7 @@ That usually means a hidden character was pasted into the shell before `python3`
 
 ### `PermissionError` reading `.env` or `my.cnf`
 
-Do not run `backup.py` with `sudo`. Fix file ownership instead:
-
-1. `sudo chown forge:forge .env my.cnf`
-2. `chmod 600 .env my.cnf`
-3. `./.venv/bin/python backup.py --dry-run`
-
-If you use a different deploy user, replace `forge:forge` with that user and group.
+Run `backup.py` as the user that owns `.env` and `my.cnf`, and keep them `chmod 600`. On GNZ's WordPress box that's root: both files are root-owned and the scheduled runs are root's, so use `sudo -i` before running it by hand.
 
 ### Backblaze `unauthorized`
 
@@ -140,18 +134,20 @@ If this bucket previously used a 90-day Backblaze lifecycle rule, remove that ru
 2. Create a **separate B2 bucket without Object Lock**. Restic's prune rewrites and deletes its own pack files, which a lock would block.
 3. Create an application key restricted to that bucket with `listFiles`, `readFiles`, `writeFiles` and `deleteFiles` (restic needs to read its own index). Put it in `.env` as `RESTIC_B2_KEY_ID` and `RESTIC_B2_KEY`. The existing `B2_APPLICATION_KEY*` stay as they are for the default mode.
 4. Add `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` to `.env` (see `.env.example`). Restic recommends B2's S3-compatible endpoint (`s3:s3.<region>.backblazeb2.com/<bucket>`); the script passes the restic key to restic for either backend. **Keep the password somewhere else as well: without it the backups can't be read.**
-5. Initialise the repository once:
+5. Initialise the repository once, as the user that owns `.env` (`sudo -i` on GNZ's box):
    ```bash
    cd /path/to/backup-scripts
    set -a; . ./.env; set +a; export AWS_ACCESS_KEY_ID=$RESTIC_B2_KEY_ID AWS_SECRET_ACCESS_KEY=$RESTIC_B2_KEY
    restic init
    ```
 6. Check it: `./.venv/bin/python backup.py --restic --dry-run`
-7. Add a cron job for `nice -n 19 ionice -c3 /path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job.
+7. Add a cron job for `nice -n 19 ionice -c3 /path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job (on GNZ's box, Ansible does this, as in step 8 above).
 
 The DB is stored uncompressed as `db.sql` (tag `db`), because restic compresses it and plain SQL dedupes well. Files are tagged `files`.
 
 ### Restore
+
+As the user that owns `.env`, from the backup-scripts directory:
 
 ```bash
 set -a; . ./.env; set +a; export AWS_ACCESS_KEY_ID=$RESTIC_B2_KEY_ID AWS_SECRET_ACCESS_KEY=$RESTIC_B2_KEY
