@@ -34,7 +34,8 @@ This transparency ensures you know exactly why each backup is being retained or 
 5. Setup `my.cnf` from `my.cnf.example`
 6. Setup `.env` from `.env.example`
 7. Add the `RETENTION_*` settings if you want to override the default Spatie-style retention windows
-8. Setup cronjob to run `/path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py` every day
+8. Setup a daily cronjob at low CPU and IO priority, so the site stays responsive while it runs:
+   `nice -n 19 ionice -c3 /path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py`
 
 `--dry-run` is a true simulation: it prints the backup and retention actions it would take, but does not create archives, upload files, or delete remote backups.
 
@@ -145,7 +146,7 @@ If this bucket previously used a 90-day Backblaze lifecycle rule, remove that ru
    restic init
    ```
 6. Check it: `./.venv/bin/python backup.py --restic --dry-run`
-7. Add a cron job for `/path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job.
+7. Add a cron job for `nice -n 19 ionice -c3 /path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job.
 
 The DB is stored uncompressed as `db.sql` (tag `db`), because restic compresses it and plain SQL dedupes well. Files are tagged `files`.
 
