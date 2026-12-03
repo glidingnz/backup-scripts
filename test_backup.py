@@ -425,3 +425,35 @@ def test_prune_skips_locked_files_and_continues(tmp_path: Path, monkeypatch, cap
     output = capsys.readouterr().out
     assert "skipped (Object Lock retention still active)" in output
     assert "file(s) skipped due to Object Lock" in output
+
+
+def test_restic_forget_args_mirror_retention_policy() -> None:
+    args = backup.restic_forget_args(RetentionPolicy(7, 16, 8, 4, 2))
+    assert args == [
+        'forget', '--prune', '--keep-last', '1',
+        '--keep-within', '7d',
+        '--keep-within-daily', '16d',
+        '--keep-within-weekly', '56d',
+        '--keep-within-monthly', '4m',
+        '--keep-within-yearly', '2y',
+    ]
+
+
+def test_escape_restic_pattern_makes_glob_characters_literal() -> None:
+    assert backup.escape_restic_pattern('/up/a[1]*?\\b-300x200.jpg') == '/up/a\\[1\\]\\*\\?\\\\b-300x200.jpg'
+
+
+def test_thumbnail_excludes_keeps_only_existing_files(tmp_path: Path, monkeypatch) -> None:
+    thumb = tmp_path / 'a-300x200.jpg'
+    thumb.touch()
+    stdout = f'Deprecated: something in /x.php on line 3\n{thumb}\n{tmp_path}/gone-150x150.jpg\n'
+    monkeypatch.setattr(backup.subprocess, 'run',
+                        lambda *a, **k: backup.subprocess.CompletedProcess(a, 0, stdout=stdout))
+    assert backup.thumbnail_excludes(tmp_path, tmp_path) == [str(thumb)]
+
+
+def test_thumbnail_excludes_backs_up_everything_if_wp_cli_fails(tmp_path: Path, monkeypatch) -> None:
+    def fail(*a, **k):
+        raise FileNotFoundError('wp')
+    monkeypatch.setattr(backup.subprocess, 'run', fail)
+    assert backup.thumbnail_excludes(tmp_path, tmp_path) == []
