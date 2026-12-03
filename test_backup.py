@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+import tarfile
 
 import backup
 import pytest
@@ -332,13 +333,35 @@ def test_run_backup_uploads_both_files_and_prunes_old_sets(tmp_path: Path, monke
 
     assert b2.uploaded == [
         "2026-04-15T12-00-00Z-db.sql.gz",
-        "2026-04-15T12-00-00Z-files.tar.gz",
+        "2026-04-15T12-00-00Z-files.tar",
     ]
     assert [file.name for file in b2.deleted] == [
         "2017-01-01T10-00-00Z-db.sql.gz",
         "2017-01-01T10-00-00Z-files.tar.gz",
     ]
     assert not any((tmp_path / "backups").iterdir())
+
+
+def test_group_by_stem_includes_uncompressed_files_archives() -> None:
+    files = [
+        RemoteFile(name="2026-04-15T12-00-00Z-db.sql.gz", file_id="db"),
+        RemoteFile(name="2026-04-15T12-00-00Z-files.tar", file_id="files"),
+    ]
+
+    assert [f.name for f in group_by_stem(files)["2026-04-15T12-00-00Z"]] == [f.name for f in files]
+
+
+# Uploads are already-compressed media, where gzip spends minutes of CPU to save ~3%.
+def test_archive_files_writes_an_uncompressed_tar(tmp_path: Path) -> None:
+    source = tmp_path / "site"
+    source.mkdir()
+    (source / "a.txt").write_text("hello")
+    dest = tmp_path / "files.tar"
+
+    backup.SubprocessAdapter().archive_files(source=source, dest=dest)
+
+    with tarfile.open(dest, "r:") as archive:
+        assert any(name.endswith("site/a.txt") for name in archive.getnames())
 
 
 def test_run_backup_dry_run_does_not_delete_remote_files(tmp_path: Path, monkeypatch) -> None:
