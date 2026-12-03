@@ -126,7 +126,7 @@ class SubprocessAdapter:
 
     def archive_files(self, source: Path, dest: Path) -> None:
         subprocess.run(
-            ['tar', '--exclude=.git', '-czf', str(dest), str(source)],
+            ['tar', '--exclude=.git', '-cf', str(dest), str(source)],
             check=True,
         )
 
@@ -136,7 +136,7 @@ class SubprocessAdapter:
 # ---------------------------------------------------------------------------
 
 BACKUP_FILE_RE = re.compile(
-    r'^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-(db\.sql\.gz|files\.tar\.gz)$'
+    r'^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-(db\.sql\.gz|files\.tar(?:\.gz)?)$'
 )
 STEM_TIME_FMT = '%Y-%m-%dT%H-%M-%SZ'
 
@@ -329,7 +329,7 @@ def run_backup(
 ) -> None:
     stem = make_stem()
     db_name = f'{stem}-db.sql.gz'
-    files_name = f'{stem}-files.tar.gz'
+    files_name = f'{stem}-files.tar'
 
     backup_dest = Path(env['BACKUP_DEST'])
     db_path = backup_dest / db_name
