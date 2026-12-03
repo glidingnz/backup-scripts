@@ -439,21 +439,13 @@ def test_restic_forget_args_mirror_retention_policy() -> None:
     ]
 
 
-def test_escape_restic_pattern_makes_glob_characters_literal() -> None:
-    assert backup.escape_restic_pattern('/up/a[1]*?\\b-300x200.jpg') == '/up/a\\[1\\]\\*\\?\\\\b-300x200.jpg'
 
-
-def test_thumbnail_excludes_keeps_only_existing_files(tmp_path: Path, monkeypatch) -> None:
-    thumb = tmp_path / 'a-300x200.jpg'
-    thumb.touch()
-    stdout = f'Deprecated: something in /x.php on line 3\n{thumb}\n{tmp_path}/gone-150x150.jpg\n'
-    monkeypatch.setattr(backup.subprocess, 'run',
-                        lambda *a, **k: backup.subprocess.CompletedProcess(a, 0, stdout=stdout))
-    assert backup.thumbnail_excludes(tmp_path, tmp_path) == [str(thumb)]
-
-
-def test_thumbnail_excludes_backs_up_everything_if_wp_cli_fails(tmp_path: Path, monkeypatch) -> None:
-    def fail(*a, **k):
-        raise FileNotFoundError('wp')
-    monkeypatch.setattr(backup.subprocess, 'run', fail)
-    assert backup.thumbnail_excludes(tmp_path, tmp_path) == []
+def test_restic_env_uses_restic_specific_b2_key() -> None:
+    out = backup.restic_env({
+        'B2_APPLICATION_KEY_ID': 'old-bucket-id', 'B2_APPLICATION_KEY': 'old-bucket-key',
+        'RESTIC_B2_KEY_ID': 'restic-id', 'RESTIC_B2_KEY': 'restic-key',
+        'RESTIC_REPOSITORY': 's3:example/bucket',
+    })
+    assert out['AWS_ACCESS_KEY_ID'] == out['B2_ACCOUNT_ID'] == 'restic-id'
+    assert out['AWS_SECRET_ACCESS_KEY'] == out['B2_ACCOUNT_KEY'] == 'restic-key'
+    assert out['RESTIC_REPOSITORY'] == 's3:example/bucket'

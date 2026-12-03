@@ -333,33 +333,14 @@ def restic_forget_args(policy: RetentionPolicy) -> list[str]:
 
 
 def restic_env(env: dict[str, str]) -> dict[str, str]:
-    """Process env for restic: RESTIC_* from .env, plus the B2 key under the names
-    both restic backends expect (b2: and s3: via B2's S3-compatible endpoint)."""
+    """Process env for restic: RESTIC_* from .env, plus the restic bucket's own B2 key
+    (RESTIC_B2_KEY_ID / RESTIC_B2_KEY) under the names both restic backends expect
+    (b2: and s3: via B2's S3-compatible endpoint)."""
     out = dict(os.environ)
     out.update({k: v for k, v in env.items() if k.startswith('RESTIC_')})
-    out['B2_ACCOUNT_ID'] = out['AWS_ACCESS_KEY_ID'] = env['B2_APPLICATION_KEY_ID']
-    out['B2_ACCOUNT_KEY'] = out['AWS_SECRET_ACCESS_KEY'] = env['B2_APPLICATION_KEY']
+    out['B2_ACCOUNT_ID'] = out['AWS_ACCESS_KEY_ID'] = env['RESTIC_B2_KEY_ID']
+    out['B2_ACCOUNT_KEY'] = out['AWS_SECRET_ACCESS_KEY'] = env['RESTIC_B2_KEY']
     return out
-
-
-def escape_restic_pattern(path: str) -> str:
-    """restic exclude patterns are globs; make a literal path match only itself."""
-    return re.sub(r'([][*?\\])', r'\\\1', path)
-
-
-def thumbnail_excludes(wp_path: Path, script_dir: Path) -> list[str]:
-    """Absolute paths of resized images `wp media regenerate` can recreate.
-    On any failure returns [] so everything gets backed up."""
-    try:
-        out = subprocess.run(
-            ['wp', 'eval-file', str(script_dir / 'thumb-excludes.php'), f'--path={wp_path}'],
-            check=True, capture_output=True, text=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
-        print(f'WARNING: could not list regenerable thumbnails, backing up all files ({exc})')
-        return []
-    # Only real files: drops any PHP notices printed to stdout.
-    return [line for line in out.splitlines() if line.startswith('/') and Path(line).is_file()]
 
 
 def run_restic(env: dict[str, str], script_dir: Path, dry_run: bool = False, prune_only: bool = False) -> None:
@@ -371,9 +352,7 @@ def run_restic(env: dict[str, str], script_dir: Path, dry_run: bool = False, pru
     if dry_run:
         if not prune_only:
             print(f'[dry-run] Would dump DB ({env["MYSQL_DB"]}) into restic as db.sql')
-            excludes = thumbnail_excludes(source, script_dir) if env.get('RESTIC_EXCLUDE_THUMBNAILS') == 'true' else []
-            print(f'[dry-run] Would back up {source} to {renv.get("RESTIC_REPOSITORY")}, '
-                  f'excluding .git and {len(excludes)} regenerable thumbnail(s)')
+            print(f'[dry-run] Would back up {source} to {renv.get("RESTIC_REPOSITORY")}, excluding .git')
         subprocess.run([*forget, '--dry-run'], env=renv, check=True)
         return
 
@@ -391,22 +370,14 @@ def run_restic(env: dict[str, str], script_dir: Path, dry_run: bool = False, pru
         dump.stdout.close()
         store.wait()
         dump.wait()
-        # restic would happily store a truncated dump, so check mysqldump first.
+        # restic saves whatever it was given, even a truncated dump, so fail loudly.
         if dump.returncode != 0:
             raise subprocess.CalledProcessError(dump.returncode, 'mysqldump')
         if store.returncode != 0:
             raise subprocess.CalledProcessError(store.returncode, 'restic backup --stdin')
 
-        cmd = ['restic', 'backup', '--tag', 'files', '--exclude', '.git']
-        if env.get('RESTIC_EXCLUDE_THUMBNAILS') == 'true':
-            excludes = thumbnail_excludes(source, script_dir)
-            print(f'Excluding {len(excludes)} regenerable thumbnail(s)')
-            exclude_file = Path(env['BACKUP_DEST']) / 'restic-excludes.txt'
-            exclude_file.parent.mkdir(parents=True, exist_ok=True)
-            exclude_file.write_text(''.join(escape_restic_pattern(p) + '\n' for p in excludes))
-            cmd += ['--exclude-file', str(exclude_file)]
         print(f'Backing up {source}')
-        subprocess.run([*cmd, str(source)], env=renv, check=True)
+        subprocess.run(['restic', 'backup', '--tag', 'files', '--exclude', '.git', str(source)], env=renv, check=True)
 
     print('Applying retention policy')
     subprocess.run(forget, env=renv, check=True)

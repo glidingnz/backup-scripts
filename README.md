@@ -137,21 +137,17 @@ If this bucket previously used a 90-day Backblaze lifecycle rule, remove that ru
 
 1. Install restic: `sudo apt install restic && sudo restic self-update`
 2. Create a **separate B2 bucket without Object Lock**. Restic's prune rewrites and deletes its own pack files, which a lock would block.
-3. Give the B2 key `listFiles`, `readFiles`, `writeFiles` and `deleteFiles` on that bucket. Restic needs to read its own index. If the existing key is restricted to the old bucket, use a new key and set it in `.env`.
-4. Add `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` to `.env` (see `.env.example`). Restic recommends B2's S3-compatible endpoint (`s3:s3.<region>.backblazeb2.com/<bucket>`); the script passes the B2 key to restic for either backend. **Keep the password somewhere else as well: without it the backups can't be read.**
+3. Create an application key restricted to that bucket with `listFiles`, `readFiles`, `writeFiles` and `deleteFiles` (restic needs to read its own index). Put it in `.env` as `RESTIC_B2_KEY_ID` and `RESTIC_B2_KEY`. The existing `B2_APPLICATION_KEY*` stay as they are for the default mode.
+4. Add `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` to `.env` (see `.env.example`). Restic recommends B2's S3-compatible endpoint (`s3:s3.<region>.backblazeb2.com/<bucket>`); the script passes the restic key to restic for either backend. **Keep the password somewhere else as well: without it the backups can't be read.**
 5. Initialise the repository once:
    ```bash
-   export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=<B2 key id> AWS_SECRET_ACCESS_KEY=<B2 key>
+   export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=<RESTIC_B2_KEY_ID> AWS_SECRET_ACCESS_KEY=<RESTIC_B2_KEY>
    restic init
    ```
 6. Check it: `./.venv/bin/python backup.py --restic --dry-run`
 7. Add a cron job for `/path/to/backup-scripts/.venv/bin/python /path/to/backup-scripts/backup.py --restic`, at a different time from the default job.
 
 The DB is stored uncompressed as `db.sql` (tag `db`), because restic compresses it and plain SQL dedupes well. Files are tagged `files`.
-
-### Leaving out thumbnails (`RESTIC_EXCLUDE_THUMBNAILS=true`)
-
-This needs [WP-CLI](https://wp-cli.org) as `wp` on the PATH. Before each backup, `thumb-excludes.php` runs inside WordPress. It lists each resized image (thumbnails and `-scaled` copies) that `wp media regenerate` will recreate with **the same filename and dimensions**, and those files are left out. It keeps any thumbnail it can't be sure of: sizes no longer registered by the theme or plugins, sizes whose dimensions have changed, and images whose original is missing. This matters because old posts link to thumbnails by filename. If WP-CLI fails, everything is backed up.
 
 ### Restore
 
@@ -160,7 +156,6 @@ export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=... AWS_SECRE
 restic snapshots                                         # pick one, or use "latest"
 restic restore latest --tag files --target /             # restores to the original path
 restic dump latest --tag db db.sql | wp db import - --path=/home/forge/gliding.co.nz/public
-wp media regenerate --yes --only-missing --path=/home/forge/gliding.co.nz/public   # only with RESTIC_EXCLUDE_THUMBNAILS
 ```
 
-Use `--target /some/other/dir` to restore next to the live site instead of over it. Thumbnails show as broken images until `wp media regenerate` finishes.
+Use `--target /some/other/dir` to restore next to the live site instead of over it.
