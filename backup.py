@@ -370,11 +370,12 @@ def run_restic(env: dict[str, str], script_dir: Path, dry_run: bool = False, pru
         dump.stdout.close()
         store.wait()
         dump.wait()
+        # restic first: if it dies, mysqldump fails too (broken pipe), which hides the real cause.
+        if store.returncode != 0:
+            raise subprocess.CalledProcessError(store.returncode, 'restic backup --stdin')
         # restic saves whatever it was given, even a truncated dump, so fail loudly.
         if dump.returncode != 0:
             raise subprocess.CalledProcessError(dump.returncode, 'mysqldump')
-        if store.returncode != 0:
-            raise subprocess.CalledProcessError(store.returncode, 'restic backup --stdin')
 
         print(f'Backing up {source}')
         subprocess.run(['restic', 'backup', '--tag', 'files', '--exclude', '.git', str(source)], env=renv, check=True)

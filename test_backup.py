@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import tarfile
@@ -449,3 +450,17 @@ def test_restic_env_uses_restic_specific_b2_key() -> None:
     assert out['AWS_ACCESS_KEY_ID'] == out['B2_ACCOUNT_ID'] == 'restic-id'
     assert out['AWS_SECRET_ACCESS_KEY'] == out['B2_ACCOUNT_KEY'] == 'restic-key'
     assert out['RESTIC_REPOSITORY'] == 's3:example/bucket'
+
+
+def test_run_restic_reports_restic_failure_not_the_broken_pipe_it_causes(tmp_path: Path, monkeypatch) -> None:
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.returncode = 1 if cmd[0] == 'restic' else 5  # restic dies; mysqldump gets EPIPE
+            self.stdout = open(os.devnull, 'rb')
+        def wait(self):
+            return self.returncode
+    monkeypatch.setattr(backup.subprocess, 'Popen', FakeProc)
+    env = {'MYSQL_DB': 'db', 'BACKUP_SOURCE': str(tmp_path), 'RESTIC_B2_KEY_ID': 'x', 'RESTIC_B2_KEY': 'x'}
+
+    with pytest.raises(backup.subprocess.CalledProcessError, match='restic backup --stdin'):
+        backup.run_restic(env=env, script_dir=tmp_path)

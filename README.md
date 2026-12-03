@@ -142,7 +142,8 @@ If this bucket previously used a 90-day Backblaze lifecycle rule, remove that ru
 4. Add `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` to `.env` (see `.env.example`). Restic recommends B2's S3-compatible endpoint (`s3:s3.<region>.backblazeb2.com/<bucket>`); the script passes the restic key to restic for either backend. **Keep the password somewhere else as well: without it the backups can't be read.**
 5. Initialise the repository once:
    ```bash
-   export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=<RESTIC_B2_KEY_ID> AWS_SECRET_ACCESS_KEY=<RESTIC_B2_KEY>
+   cd /path/to/backup-scripts
+   set -a; . ./.env; set +a; export AWS_ACCESS_KEY_ID=$RESTIC_B2_KEY_ID AWS_SECRET_ACCESS_KEY=$RESTIC_B2_KEY
    restic init
    ```
 6. Check it: `./.venv/bin/python backup.py --restic --dry-run`
@@ -153,7 +154,7 @@ The DB is stored uncompressed as `db.sql` (tag `db`), because restic compresses 
 ### Restore
 
 ```bash
-export RESTIC_REPOSITORY=... RESTIC_PASSWORD=... AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+set -a; . ./.env; set +a; export AWS_ACCESS_KEY_ID=$RESTIC_B2_KEY_ID AWS_SECRET_ACCESS_KEY=$RESTIC_B2_KEY
 restic snapshots                                         # pick one, or use "latest"
 restic restore latest --tag files --target /             # restores to the original path
 restic dump latest --tag db db.sql | wp db import - --path=/home/forge/gliding.co.nz/public
